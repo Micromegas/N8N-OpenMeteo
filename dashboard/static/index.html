@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open-Meteo | Resumen climático</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #183044;
+      --muted: #687b8b;
+      --line: #dfe8ee;
+      --surface: #ffffff;
+      --page: #f2f7fa;
+      --blue: #3478b8;
+      --teal: #36a89a;
+      --orange: #e99a4b;
+      --violet: #8c78c4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .shell { width: min(1280px, calc(100% - 36px)); margin: 0 auto; padding: 36px 0 48px; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 26px; }
+    .eyebrow { color: var(--blue); font-size: 12px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 8px 0 7px; font-size: clamp(27px, 4vw, 38px); letter-spacing: -.035em; }
+    .subtitle { color: var(--muted); margin: 0; font-size: 15px; }
+    .controls { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 650; }
+    input, button { height: 40px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+    input { width: 138px; padding: 0 11px; background: var(--surface); color: var(--ink); }
+    button { padding: 0 16px; background: var(--blue); color: white; border-color: var(--blue); font-weight: 700; cursor: pointer; }
+    button:hover { background: #28679f; }
+    .status { min-height: 22px; margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+    .status.error { color: #b42318; }
+    .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .kpi, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 5px 20px rgb(27 58 78 / 4%); }
+    .kpi { padding: 18px 20px; }
+    .kpi-label { display: block; color: var(--muted); font-size: 12px; font-weight: 650; margin-bottom: 9px; }
+    .kpi-value { font-size: 22px; font-weight: 760; letter-spacing: -.02em; }
+    .kpi-detail { color: var(--muted); font-size: 12px; margin-top: 5px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .card { padding: 20px; min-width: 0; }
+    .card.wide { grid-column: 1 / -1; }
+    .card h2 { margin: 0 0 5px; font-size: 17px; letter-spacing: -.015em; }
+    .card p { margin: 0 0 17px; color: var(--muted); font-size: 13px; }
+    .chart-wrap { height: 310px; position: relative; }
+    .card.wide .chart-wrap { height: 350px; }
+    footer { margin-top: 18px; color: var(--muted); font-size: 12px; }
+    @media (max-width: 780px) {
+      header { align-items: flex-start; flex-direction: column; }
+      .grid { grid-template-columns: 1fr; }
+      .card.wide { grid-column: auto; }
+      .kpis { grid-template-columns: 1fr; }
+      .chart-wrap, .card.wide .chart-wrap { height: 290px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <div class="eyebrow">Laboratorio n8n · Open-Meteo</div>
+        <h1>Resumen climático</h1>
+        <p class="subtitle">Temperatura, lluvia y viento a partir de datos entregados por n8n desde PostgreSQL.</p>
+      </div>
+      <form class="controls" id="filters">
+        <label>Ciudad<input id="city" value="Rosario" maxlength="80"></label>
+        <label>Año<input id="year" type="number" min="1940" max="2100" value=""></label>
+        <button type="submit">Actualizar</button>
+      </form>
+    </header>
+
+    <p class="status" id="status" aria-live="polite">Cargando datos…</p>
+
+    <section class="kpis" aria-label="Indicadores destacados">
+      <article class="kpi"><span class="kpi-label">Mes más cálido</span><div class="kpi-value" id="hottest">—</div><div class="kpi-detail" id="hottest-detail">Promedio de máximas</div></article>
+      <article class="kpi"><span class="kpi-label">Mes más lluvioso</span><div class="kpi-value" id="wettest">—</div><div class="kpi-detail" id="wettest-detail">Precipitación acumulada</div></article>
+      <article class="kpi"><span class="kpi-label">Registros diarios</span><div class="kpi-value" id="days">—</div><div class="kpi-detail">Filas disponibles para el período</div></article>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Temperatura promedio por mes</h2>
+        <p>Promedio de las máximas y mínimas diarias, en °C.</p>
+        <div class="chart-wrap"><canvas id="temperatureChart"></canvas></div>
+      </article>
+      <article class="card">
+        <h2>Precipitación y días lluviosos</h2>
+        <p>La lluvia acumulada se muestra en barras y los días lluviosos en línea.</p>
+        <div class="chart-wrap"><canvas id="rainChart"></canvas></div>
+      </article>
+      <article class="card wide">
+        <h2>Posición mensual</h2>
+        <p>Comparación de los rankings. El puesto 1 identifica el mes más cálido o más lluvioso.</p>
+        <div class="chart-wrap"><canvas id="rankChart"></canvas></div>
+      </article>
+      <article class="card wide">
+        <h2>Pron&#243;stico de 7 d&#237;as</h2>
+        <p id="forecastNote">Esperando la captura m&#225;s reciente desde n8n.</p>
+        <div class="chart-wrap"><canvas id="forecastChart"></canvas></div>
+      </article>
+    </section>
+    <footer>n8n consulta PostgreSQL y entrega los datos al dashboard al presionar "Actualizar".</footer>
+  </main>
+
+  <script>
+    const monthFmt = new Intl.DateTimeFormat('es-AR', { month: 'long', timeZone: 'UTC' });
+    const monthLabel = (value) => monthFmt.format(new Date(`${value}T00:00:00Z`));
+    const monthShort = (value) => new Intl.DateTimeFormat('es-AR', { month: 'short', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`));
+    const forecastDayFmt = new Intl.DateTimeFormat('es-AR', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
+    const charts = {};
+    const palette = { blue: '#3478b8', blueFill: 'rgba(52,120,184,.13)', teal: '#36a89a', tealFill: 'rgba(54,168,154,.13)', orange: '#e99a4b', violet: '#8c78c4' };
+
+    function drawChart(id, config) {
+      if (charts[id]) charts[id].destroy();
+      charts[id] = new Chart(document.getElementById(id), config);
+    }
+
+    async function loadDashboard(event) {
+      if (event) event.preventDefault();
+      const city = document.getElementById('city').value.trim();
+      const year = document.getElementById('year').value;
+      const status = document.getElementById('status');
+      status.className = 'status';
+      status.textContent = 'Consultando PostgreSQL…';
+
+      try {
+        const query = new URLSearchParams({ city, year });
+        const response = await fetch(`/api/dashboard?${query}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'No se pudieron cargar los datos.');
+        if (!data.monthly_summary.length) throw new Error(`No hay registros para ${city} en ${year}.`);
+
+        const summary = data.monthly_summary;
+        const rankings = data.rankings;
+        const hottest = [...summary].sort((a, b) => b.avg_max_temp_c - a.avg_max_temp_c)[0];
+        const wettest = [...summary].sort((a, b) => b.total_precipitation_mm - a.total_precipitation_mm)[0];
+        document.getElementById('hottest').textContent = `${monthLabel(hottest.month)} · ${Number(hottest.avg_max_temp_c).toFixed(1)} °C`;
+        document.getElementById('hottest-detail').textContent = 'Promedio mensual de temperaturas máximas';
+        document.getElementById('wettest').textContent = `${monthLabel(wettest.month)} · ${Number(wettest.total_precipitation_mm).toFixed(1)} mm`;
+        document.getElementById('wettest-detail').textContent = 'Precipitación total del mes';
+        document.getElementById('days').textContent = summary.reduce((total, row) => total + Number(row.days), 0).toLocaleString('es-AR');
+
+        drawChart('temperatureChart', {
+          type: 'line',
+          data: {
+            labels: summary.map(row => monthShort(row.month)),
+            datasets: [
+              { label: 'Promedio de máximas', data: summary.map(row => Number(row.avg_max_temp_c)), borderColor: palette.orange, backgroundColor: 'rgba(233,154,75,.12)', fill: true, tension: .3, pointRadius: 3 },
+              { label: 'Promedio de mínimas', data: summary.map(row => Number(row.avg_min_temp_c)), borderColor: palette.blue, backgroundColor: palette.blueFill, fill: true, tension: .3, pointRadius: 3 }
+            ]
+          },
+          options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' } }, scales: { y: { title: { display: true, text: '°C' } } } }
+        });
+
+        drawChart('rainChart', {
+          data: {
+            labels: data.rainfall.map(row => monthShort(row.month)),
+            datasets: [
+              { type: 'bar', label: 'Precipitación acumulada (mm)', data: data.rainfall.map(row => Number(row.total_precipitation_mm)), backgroundColor: palette.blueFill, borderColor: palette.blue, borderWidth: 1, yAxisID: 'y' },
+              { type: 'line', label: 'Días lluviosos', data: data.rainfall.map(row => Number(row.rainy_days)), borderColor: palette.teal, backgroundColor: palette.teal, tension: .25, pointRadius: 3, yAxisID: 'y1' }
+            ]
+          },
+          options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'mm' } }, y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'días' }, ticks: { precision: 0 } } } }
+        });
+
+        drawChart('rankChart', {
+          type: 'bar',
+          data: {
+            labels: rankings.map(row => monthShort(row.month)),
+            datasets: [
+              { label: 'Ranking de temperatura', data: rankings.map(row => Number(row.hottest_rank)), backgroundColor: palette.orange },
+              { label: 'Ranking de precipitación', data: rankings.map(row => Number(row.wettest_rank)), backgroundColor: palette.violet }
+            ]
+          },
+          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' }, tooltip: { callbacks: { label: context => `${context.dataset.label}: puesto ${context.raw}` } } }, scales: { x: { min: 1, max: 12, ticks: { stepSize: 1 }, title: { display: true, text: 'Puesto (1 = primero)' } } } }
+        });
+
+        status.textContent = `Datos de ${city} · ${year} · ${summary.length} meses disponibles`;
+        const forecast = data.forecast ?? [];
+        const forecastNote = document.getElementById('forecastNote');
+        forecastNote.textContent = forecast.length
+          ? `Pron\u00f3stico capturado el ${forecast[0].forecast_run_date}; se muestran ${forecast.length} d\u00edas.`
+          : 'Todav\u00eda no hay capturas de pron\u00f3stico para esta ciudad.';
+
+        drawChart('forecastChart', {
+          type: 'bar',
+          data: {
+            labels: forecast.map(row => forecastDayFmt.format(new Date(`${row.forecast_date}T00:00:00Z`))),
+            datasets: [
+              { type: 'line', label: 'Temperatura m\u00e1xima (\u00b0C)', data: forecast.map(row => Number(row.temperature_max_c)), borderColor: palette.orange, backgroundColor: palette.orange, tension: .3, pointRadius: 4, yAxisID: 'yTemp' },
+              { type: 'line', label: 'Temperatura m\u00ednima (\u00b0C)', data: forecast.map(row => Number(row.temperature_min_c)), borderColor: palette.blue, backgroundColor: palette.blue, tension: .3, pointRadius: 4, yAxisID: 'yTemp' },
+              { type: 'bar', label: 'Precipitaci\u00f3n (mm)', data: forecast.map(row => Number(row.precipitation_mm)), backgroundColor: palette.blueFill, borderColor: palette.blue, borderWidth: 1, yAxisID: 'yRain' }
+            ]
+          },
+          options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, plugins: { legend: { position: 'bottom' } }, scales: { yTemp: { position: 'left', title: { display: true, text: '\u00b0C' } }, yRain: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'mm' } } } }
+        });
+
+      } catch (error) {
+        status.className = 'status error';
+        status.textContent = error.message;
+      }
+    }
+
+    document.getElementById('year').value = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric'
+    }).format(new Date());
+    document.getElementById('filters').addEventListener('submit', loadDashboard);
+    loadDashboard();
+  </script>
+</body>
+</html>

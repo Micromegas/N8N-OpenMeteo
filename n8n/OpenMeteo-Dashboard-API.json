@@ -1,0 +1,78 @@
+{
+  "name": "Open-Meteo Dashboard API",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "openmeteo-dashboard",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a6d8c4f2-2d58-4e35-9ee7-8f39c93a4b01",
+      "name": "Dashboard Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [240, 300],
+      "webhookId": "openmeteo-dashboard-api"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const query = $input.first().json.query ?? {};\nconst city = String(query.city ?? 'Rosario').trim();\nconst year = Number(query.year ?? new Intl.DateTimeFormat('en-US', { timeZone: 'America/Argentina/Buenos_Aires', year: 'numeric' }).format(new Date()));\n\nif (!city || city.length > 80) {\n  throw new Error('La ciudad debe tener entre 1 y 80 caracteres.');\n}\nif (!Number.isInteger(year) || year < 1940 || year > 2100) {\n  throw new Error('Indicá un año válido entre 1940 y 2100.');\n}\n\nreturn [{\n  json: {\n    city,\n    year,\n    start_date: `${year}-01-01`,\n    end_date: `${year + 1}-01-01`,\n  },\n}];"
+      },
+      "id": "9ce0a108-8068-43da-a2a2-47eedc4c3c2b",
+      "name": "Validar parámetros",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "-- Query for the n8n Postgres Execute Query node.\n-- Query parameters: $1 = city, $2 = start date, $3 = end date (exclusive).\nWITH monthly AS (\n  SELECT\n    date_trunc('month', observation_date)::date AS month,\n    COUNT(*) AS days,\n    AVG(temperature_max_c)::numeric AS avg_max_temp_c,\n    AVG(temperature_min_c)::numeric AS avg_min_temp_c,\n    SUM(precipitation_mm)::numeric AS total_precipitation_mm,\n    COUNT(*) FILTER (WHERE precipitation_mm > 0) AS rainy_days,\n    MAX(wind_speed_max_kmh)::numeric AS max_wind_kmh\n  FROM weather_daily\n  WHERE city = $1\n    AND observation_date >= $2::date\n    AND observation_date < $3::date\n  GROUP BY 1\n), ranked AS (\n  SELECT\n    month,\n    RANK() OVER (ORDER BY avg_max_temp_c DESC) AS hottest_rank,\n    RANK() OVER (ORDER BY total_precipitation_mm DESC) AS wettest_rank\n  FROM monthly\n), forecast_rows AS (\n  SELECT\n    city,\n    forecast_run_date,\n    forecast_date,\n    temperature_max_c,\n    temperature_min_c,\n    precipitation_mm,\n    wind_speed_max_kmh,\n    weather_code\n  FROM weather_forecast\n  WHERE city = $1\n    AND forecast_run_date = (\n      SELECT MAX(forecast_run_date)\n      FROM weather_forecast\n      WHERE city = $1\n    )\n)\nSELECT json_build_object(\n  'city', $1::text,\n  'year', EXTRACT(YEAR FROM $2::date)::integer,\n  'monthly_summary', COALESCE((\n    SELECT json_agg(json_build_object(\n      'month', month,\n      'days', days,\n      'avg_max_temp_c', avg_max_temp_c,\n      'avg_min_temp_c', avg_min_temp_c,\n      'total_precipitation_mm', total_precipitation_mm,\n      'max_wind_kmh', max_wind_kmh\n    ) ORDER BY month)\n    FROM monthly\n  ), '[]'::json),\n  'rainfall', COALESCE((\n    SELECT json_agg(json_build_object(\n      'month', month,\n      'total_precipitation_mm', total_precipitation_mm,\n      'rainy_days', rainy_days\n    ) ORDER BY total_precipitation_mm DESC)\n    FROM monthly\n  ), '[]'::json),\n  'rankings', COALESCE((\n    SELECT json_agg(json_build_object(\n      'month', ranked.month,\n      'hottest_rank', hottest_rank,\n      'wettest_rank', wettest_rank\n    ) ORDER BY ranked.month)\n    FROM ranked\n  ), '[]'::json),\n  'forecast', COALESCE((\n    SELECT json_agg(json_build_object(\n      'forecast_run_date', forecast_run_date,\n      'forecast_date', forecast_date,\n      'temperature_max_c', temperature_max_c,\n      'temperature_min_c', temperature_min_c,\n      'precipitation_mm', precipitation_mm,\n      'wind_speed_max_kmh', wind_speed_max_kmh,\n      'weather_code', weather_code\n    ) ORDER BY forecast_date)\n    FROM forecast_rows\n  ), '[]'::json)\n) AS dashboard;\n",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [ $json.city, $json.start_date, $json.end_date ] }}"
+        }
+      },
+      "id": "fbad1eb1-c9fb-4d6a-a62b-03bb13a34579",
+      "name": "Consultar y resumir PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.dashboard }}",
+        "options": {}
+      },
+      "id": "29a12c9f-4717-4aac-8a44-c5c19119b226",
+      "name": "Responder al dashboard",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [940, 300]
+    }
+  ],
+  "connections": {
+    "Dashboard Webhook": {
+      "main": [[{"node": "Validar parámetros", "type": "main", "index": 0}]]
+    },
+    "Validar parámetros": {
+      "main": [[{"node": "Consultar y resumir PostgreSQL", "type": "main", "index": 0}]]
+    },
+    "Consultar y resumir PostgreSQL": {
+      "main": [[{"node": "Responder al dashboard", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "958480c8-1e48-4b98-9d4e-224aed31239e",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

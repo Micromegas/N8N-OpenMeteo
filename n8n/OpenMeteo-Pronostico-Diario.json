@@ -1,0 +1,105 @@
+{
+  "name": "Open-Meteo Pronostico Diario",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "5192d8ed-3a58-4d53-88e0-53c575200f03",
+      "name": "Schedule Trigger - 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 240]
+    },
+    {
+      "parameters": {},
+      "id": "e2f8d984-5430-4574-b9ae-e518ee394c02",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 440]
+    },
+    {
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "latitude", "value": "-32.95" },
+            { "name": "longitude", "value": "-60.66" },
+            { "name": "daily", "value": "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max,weather_code" },
+            { "name": "forecast_days", "value": "7" },
+            { "name": "timezone", "value": "America/Argentina/Buenos_Aires" },
+            { "name": "temperature_unit", "value": "celsius" },
+            { "name": "wind_speed_unit", "value": "kmh" },
+            { "name": "precipitation_unit", "value": "mm" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1aa39a1-2ca5-4ac3-a81d-a14fe96f3f12",
+      "name": "Consultar pronostico 7 dias",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 340]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const respuesta = $input.first().json;\nconst diario = respuesta.daily;\n\nif (!diario?.time?.length) {\n  throw new Error('Open-Meteo no devolvió datos diarios.');\n}\n\nconst zona = 'America/Argentina/Buenos_Aires';\nconst partes = Object.fromEntries(\n  new Intl.DateTimeFormat('en-US', {\n    timeZone: zona,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit',\n  }).formatToParts(new Date()).map(parte => [parte.type, parte.value])\n);\nconst fechaCaptura = `${partes.year}-${partes.month}-${partes.day}`;\nconst ciudad = 'Rosario';\n\nreturn diario.time.map((fecha, i) => ({\n  json: {\n    city: ciudad,\n    forecast_run_date: fechaCaptura,\n    forecast_date: fecha,\n    temperature_max_c: diario.temperature_2m_max[i],\n    temperature_min_c: diario.temperature_2m_min[i],\n    precipitation_mm: diario.precipitation_sum[i],\n    wind_speed_max_kmh: diario.wind_speed_10m_max[i],\n    weather_code: diario.weather_code[i],\n  },\n}));"
+      },
+      "id": "6bc21b84-2390-4c47-ae7e-6e40f9654c66",
+      "name": "Normalizar pronostico",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 340]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO weather_forecast (\n  city, forecast_run_date, forecast_date,\n  temperature_max_c, temperature_min_c, precipitation_mm,\n  wind_speed_max_kmh, weather_code\n) VALUES ($1, $2::date, $3::date, $4, $5, $6, $7, $8)\nON CONFLICT (city, forecast_run_date, forecast_date)\nDO UPDATE SET\n  temperature_max_c = EXCLUDED.temperature_max_c,\n  temperature_min_c = EXCLUDED.temperature_min_c,\n  precipitation_mm = EXCLUDED.precipitation_mm,\n  wind_speed_max_kmh = EXCLUDED.wind_speed_max_kmh,\n  weather_code = EXCLUDED.weather_code,\n  collected_at = NOW();",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $json.city, $json.forecast_run_date, $json.forecast_date, $json.temperature_max_c, $json.temperature_min_c, $json.precipitation_mm, $json.wind_speed_max_kmh, $json.weather_code ] }}"
+        }
+      },
+      "id": "35d70441-515f-4a73-815c-e3024c9c48b2",
+      "name": "Guardar pronostico en PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [960, 340]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger - 07:00": {
+      "main": [[{"node": "Consultar pronostico 7 dias", "type": "main", "index": 0}]]
+    },
+    "Manual Trigger": {
+      "main": [[{"node": "Consultar pronostico 7 dias", "type": "main", "index": 0}]]
+    },
+    "Consultar pronostico 7 dias": {
+      "main": [[{"node": "Normalizar pronostico", "type": "main", "index": 0}]]
+    },
+    "Normalizar pronostico": {
+      "main": [[{"node": "Guardar pronostico en PostgreSQL", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Argentina/Buenos_Aires"
+  },
+  "versionId": "d7442b36-b7c5-4264-a25e-d6e66c3e970f",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
